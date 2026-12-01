@@ -1,9 +1,11 @@
-import { config } from '../data';
+import { config, sortedRecords, zone } from '../data';
 import { state } from '../state';
 import type { DayRecord, Meal } from '../types';
 import { h } from '../utils/dom';
+import { renderCalorieBudget } from '../components/calorieBudget';
 import { deficitPct, proteinPerKg, calorieWarn, deficitWarn, rangeWarn, waterWarn } from '../utils/macros';
 import { fmt, byMealTime } from '../utils/date';
+import { currentFastingStatus, formatFastingDateTime, formatRemaining } from '../utils/fasting';
 
 const MACRO_COLS = ['食物', '分量', '热量', '蛋白', '脂肪', '碳水', '纤维'];
 
@@ -93,12 +95,36 @@ function waterBlock(rec: DayRecord): HTMLElement {
   ]);
 }
 
+function fastingBlock(): HTMLElement {
+  const status = currentFastingStatus(sortedRecords(), config.fasting.hours);
+  if (!status) {
+    return h('div', { class: 'fasting-block missing' }, [
+      h('span', { class: 'fasting-title' }, ['当前 16+8 状态']),
+      h('span', { class: 'fasting-detail' }, ['尚未记录上次进食时间']),
+    ]);
+  }
+  if (status.canEat) {
+    return h('div', { class: 'fasting-block allowed' }, [
+      h('span', { class: 'fasting-title' }, ['现在可以进食']),
+      h('span', { class: 'fasting-detail' }, [
+        `上次进食 ${formatFastingDateTime(status.lastIntakeAt)} · 已禁食 ${formatRemaining(status.elapsedMinutes)}`,
+      ]),
+    ]);
+  }
+  return h('div', { class: 'fasting-block waiting' }, [
+    h('span', { class: 'fasting-title' }, ['继续禁食']),
+    h('span', { class: 'fasting-detail' }, [
+      `已禁食 ${formatRemaining(status.elapsedMinutes)} · 还需 ${formatRemaining(status.remainingMinutes)} · ${formatFastingDateTime(status.nextEatAt)} 后可以进食`,
+    ]),
+  ]);
+}
+
 /** Full detail for a single day's record (also reused by the drawer). */
 export function renderDayDetail(rec: DayRecord | null): HTMLElement {
   if (!rec) {
     return h('div', { class: 'day-empty' }, ['这一天没有摄入记录。']);
   }
-  const cal = calorieWarn(rec.calories, config.tdee);
+  const cal = calorieWarn(rec.calories, zone);
   const def = deficitWarn(deficitPct(rec.calories, config.tdee), config.targets.deficitMaxPct);
   const pro = rangeWarn(
     proteinPerKg(rec.protein, config.weightKg),
@@ -157,7 +183,7 @@ export function renderDayDetail(rec: DayRecord | null): HTMLElement {
   if ((rec.waters?.length ?? 0) > 0) {
     blocks.push(waterBlock(rec));
   }
-  return h('div', { class: 'day-detail' }, [header, ...blocks]);
+  return h('div', { class: 'day-detail' }, [header, renderCalorieBudget(rec), fastingBlock(), ...blocks]);
 }
 
 function stat(label: string, value: string, color?: string, hint?: string): HTMLElement {

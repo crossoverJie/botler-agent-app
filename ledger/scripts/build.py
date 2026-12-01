@@ -25,6 +25,8 @@ import argparse
 import glob
 import json
 import os
+import shutil
+import subprocess
 import sys
 from collections import defaultdict
 from datetime import date
@@ -33,9 +35,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DAYS_DIR = os.path.join(ROOT, "data", "days")
 LEDGER = os.path.join(ROOT, "data", "ledger.json")
 META = os.path.join(ROOT, "data", "meta.json")
+ASSETS = os.path.join(ROOT, "data", "assets.json")
 
 BIG_AMOUNT_CENTS = 1000000  # single expense > ¥10000 => warning (possible extra zero)
 CURRENCY = "CNY"
+
+# 记录类型:在 expense/income/refund 之外新增两类「净资产不变」的移动。
+# transfer = 账户间转账(现金一出一进);asset = 现金→固定资产(买资产)。两者都不进收支/储蓄率。
+VALID_TYPES = ("expense", "income", "refund", "transfer", "asset")
+# 暂不纳入现金资产的账户(如信用卡属负债,按约定先不进资产)。
+EXCLUDED_CASH_ACCOUNTS = ("信用卡",)
 
 # details 扩展字段的合法类型(见 meta.json.detailSchemas)。
 DETAIL_TYPES = ("string", "int", "number", "bool", "string_array")
@@ -119,6 +128,72 @@ def load_meta():
     return meta
 
 
+def load_assets():
+    """读取 data/assets.json(资产快照,唯一事实来源之一)。
+
+    结构:{ snapshotDate, cash:{账户:{opening_cents}}, assets:[{id,name,kind,acquiredAt?,basisCents,note?}] }。
+    文件不存在时返回空快照(资产功能未启用,老项目仍可运行)。
+    """
+    data = read_json(ASSETS, required=False)
+    if data is None:
+        return {"snapshotDate": None, "cash": {}, "assets": []}
+    if not isinstance(data, dict):
+        fail("assets.json 应为对象。")
+
+    snapshot = data.get("snapshotDate")
+    if snapshot is not None:
+        if not isinstance(snapshot, str) or len(snapshot) != 10:
+            fail("assets.json.snapshotDate 应为 YYYY-MM-DD。")
+        try:
+            date.fromisoformat(snapshot)
+        except ValueError:
+            fail(f"assets.json.snapshotDate 非法日期 {snapshot!r}。")
+
+    cash = data.get("cash", {})
+    if not isinstance(cash, dict):
+        fail("assets.json.cash 应为对象。")
+    for acc, cfg in cash.items():
+        if not isinstance(acc, str) or not acc:
+            fail("assets.json.cash 的键应为账户名(非空字符串)。")
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("opening_cents"), int) or isinstance(cfg.get("opening_cents"), bool):
+            fail(f"assets.json.cash.{acc}.opening_cents 应为整数分(元→分 ×100)。")
+
+    assets = data.get("assets", [])
+    if not isinstance(assets, list):
+        fail("assets.json.assets 应为数组。")
+    seen = set()
+    for a in assets:
+        if not isinstance(a, dict):
+            fail("assets.json.assets 元素应为对象。")
+        aid = a.get("id")
+        if not isinstance(aid, str) or not aid:
+            fail("assets.json.assets 元素缺少字符串 id。")
+        if aid in seen:
+            fail(f"assets.json.assets id 重复:{aid}")
+        seen.add(aid)
+        if not isinstance(a.get("name"), str) or not a["name"]:
+            fail(f"资产 {aid} 缺少 name。")
+        if not isinstance(a.get("kind"), str) or not a["kind"]:
+            fail(f"资产 {aid} 缺少 kind。")
+        bc = a.get("basisCents")
+        if not isinstance(bc, int) or isinstance(bc, bool) or bc <= 0:
+            fail(f"资产 {aid} basisCents 应为正整数分。")
+
+    return {"snapshotDate": snapshot, "cash": cash, "assets": assets}
+
+
+def check_assets_meta(assets, meta):
+    """assets.json.cash 的账户必须是已登记的 meta.json.accounts(防拼写漂移)。"""
+    for acc in assets["cash"]:
+        if acc not in meta["accounts"]:
+            fail(f"assets.json.cash 账户 {acc!r} 不在 meta.json.accounts 中,请先在 accounts 登记。")
+    for a in assets["assets"]:
+        for field in ("acquiredAt", "note"):
+            v = a.get(field)
+            if v is not None and not isinstance(v, str):
+                fail(f"资产 {a['id']}.{field} 应为字符串或省略。")
+
+
 def category_exists(path, meta):
     """分类路径必须逐级存在于 meta.json.categories(最多两级)。"""
     if not isinstance(path, list) or not path:
@@ -132,7 +207,8 @@ def category_exists(path, meta):
     return False
 
 
-def validate(records, meta):
+def validate(records, meta, assets=None):
+    asset_ids = {a["id"] for a in (assets or {}).get("assets", [])}
     seen_ids = set()
     for i, r in enumerate(records):
         where = f"第 {i} 条记录"
@@ -149,8 +225,9 @@ def validate(records, meta):
         if not isinstance(amt, int) or isinstance(amt, bool) or amt <= 0:
             fail(f"{rid}:amount_cents 应为正整数分,实际为 {amt!r}(元→分应 ×100)。")
 
-        if r.get("type") not in ("expense", "income", "refund"):
-            fail(f"{rid}:type 应为 expense / income / refund。")
+        t = r.get("type")
+        if t not in VALID_TYPES:
+            fail(f"{rid}:type 应为 expense / income / refund / transfer / asset。")
 
         if not isinstance(r.get("date"), str) or len(r.get("date", "")) != 10:
             fail(f"{rid}:date 应为 YYYY-MM-DD。")
@@ -162,17 +239,37 @@ def validate(records, meta):
         if r.get("account") not in meta["accounts"]:
             fail(f"{rid}:account {r.get('account')!r} 不在 meta.json.accounts 中。")
 
+        # transfer / asset 是「净资产不变」的移动,无消费分类;其余三类必须有合法分类。
+        if t in ("transfer", "asset"):
+            if t == "transfer":
+                to = r.get("to_account")
+                if not isinstance(to, str) or not to:
+                    fail(f"{rid}:transfer 需要 to_account(转入账户)。")
+                if to not in meta["accounts"]:
+                    fail(f"{rid}:to_account {to!r} 不在 meta.json.accounts 中。")
+                if to == r.get("account"):
+                    fail(f"{rid}:transfer 的转出/转入账户不能相同。")
+            else:  # asset
+                to = r.get("to_asset")
+                if not isinstance(to, str) or not to:
+                    fail(f"{rid}:asset 需要 to_asset(目标资产 id)。")
+                if to not in asset_ids:
+                    fail(f"{rid}:to_asset {to!r} 不在 data/assets.json 的 assets 中,请先登记该资产。")
+        else:
+            if not category_exists(r.get("category"), meta):
+                fail(f"{rid}:分类 {r.get('category')!r} 不在 meta.json.categories 中(严格)。")
+
         # payer 维度:缺省视为「我」;若显式填写则必须在 meta.json.payers 中(防止发明新付款人)。
         payer = r.get("payer", "我")
         if payer not in meta.get("payers", ["我"]):
             fail(f"{rid}:payer {payer!r} 不在 meta.json.payers 中。")
 
-        if not category_exists(r.get("category"), meta):
-            fail(f"{rid}:分类 {r.get('category')!r} 不在 meta.json.categories 中(严格)。")
-
         # details 扩展字段:可选对象,字段名+类型必须登记在 meta.json.detailSchemas(按一级分类)。
+        # transfer / asset 无消费分类,不允许携带 details。
         details = r.get("details")
         if details is not None:
+            if t in ("transfer", "asset"):
+                fail(f"{rid}:transfer/asset 无分类,不能携带 details 扩展字段。")
             if not isinstance(details, dict):
                 fail(f"{rid}:details 应为对象。")
             top = r["category"][0]
@@ -213,17 +310,17 @@ def validate(records, meta):
     return seen_ids
 
 
-def write_aggregate(records, dry_run=False):
-    """幂等写回 data/ledger.json(聚合产物,唯一真相源是 data/days/)。语义一致则跳过。"""
+def write_aggregate(records, assets_view, dry_run=False):
+    """幂等写回 data/ledger.json(聚合产物,唯一真相源是 data/days/ + data/assets.json)。语义一致则跳过。"""
     records = sorted(records, key=lambda r: (r.get("date", ""), r.get("id", "")))
-    content = json.dumps(
-        {"version": 1, "currency": CURRENCY, "records": records}, ensure_ascii=False, indent=2
-    ) + "\n"
+    payload = {"version": 1, "currency": CURRENCY, "records": records, "assets": assets_view}
+    content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     if os.path.exists(LEDGER):
         try:
             with open(LEDGER, encoding="utf-8") as f:
-                if json.load(f).get("records") == records:
-                    return  # 无变化,避免噪音 git diff
+                existing = json.load(f)
+            if existing.get("records") == records and existing.get("assets") == assets_view:
+                return  # 无变化,避免噪音 git diff
         except json.JSONDecodeError:
             pass  # 聚合损坏时强制重写
     if dry_run:
@@ -275,6 +372,8 @@ def compute_monthly(records):
     """月度收支趋势:refund 作为负支出冲减当月;环比 prev 为 0 时显示 None。"""
     monthly = defaultdict(lambda: {"income": 0, "expense": 0})
     for r in records:
+        if r["type"] not in ("expense", "income", "refund"):
+            continue
         m = r["date"][:7]
         if r["type"] == "refund":
             monthly[m]["expense"] -= r["amount_cents"]
@@ -383,6 +482,61 @@ def compute_accounts(records):
     return rows
 
 
+def compute_cash(records, assets, meta):
+    """各现金账户余额 = 期初 + 快照日后的净流入。
+
+    只累计 date > snapshotDate 的流水(期初余额已含快照日当天及之前的全部历史,防重复计算)。
+    净流入口径:收入/退款 +、支出 −、转账(转出 − / 转入 +)、资产购入 −。信用卡等负债账户按
+    EXCLUDED_CASH_ACCOUNTS 排除,不计入现金资产。
+    """
+    snapshot = assets.get("snapshotDate")
+    flows = defaultdict(int)
+    for r in records:
+        if snapshot and r["date"] <= snapshot:
+            continue
+        a = r.get("account")
+        t = r["type"]
+        amt = r["amount_cents"]
+        if t == "income" or t == "refund":
+            flows[a] += amt
+        elif t == "expense":
+            flows[a] -= amt
+        elif t == "transfer":
+            flows[a] -= amt
+            flows[r.get("to_account")] += amt
+        elif t == "asset":
+            flows[a] -= amt
+
+    opening = assets.get("cash", {})
+    rows = []
+    for a in meta["accounts"]:
+        if a in EXCLUDED_CASH_ACCOUNTS:
+            continue
+        o = opening.get(a, {}).get("opening_cents", 0) if isinstance(opening.get(a), dict) else 0
+        rows.append({
+            "name": a,
+            "opening": o,
+            "flow": flows.get(a, 0),
+            "balance": o + flows.get(a, 0),
+        })
+    rows.sort(key=lambda it: (-it["balance"], it["name"]))
+    return {"accounts": rows, "total": sum(r["balance"] for r in rows)}
+
+
+def compute_assets(records, assets, meta):
+    """资产视图:现金(分户余额 + 总额)+ 非现金资产(成本价)+ 净资产。"""
+    cash = compute_cash(records, assets, meta)
+    noncash = assets.get("assets", [])
+    noncash_total = sum(a["basisCents"] for a in noncash)
+    return {
+        "snapshotDate": assets.get("snapshotDate"),
+        "cash": cash,
+        "nonCash": noncash,
+        "nonCashTotal": noncash_total,
+        "netWorth": cash["total"] + noncash_total,
+    }
+
+
 def compute_payers(records):
     """付款人净支出(退款作为负支出冲减),占比以全局 net_exp 为分母。"""
     net_exp = _net_of(records, ("expense", "refund"))[2]
@@ -412,8 +566,12 @@ def compute_trips(records):
     """
     trip_tot = defaultdict(int)
     trip_days = defaultdict(set)
+    trip_dates = defaultdict(list)
     trip_cats = defaultdict(lambda: defaultdict(int))
     trip_payers = defaultdict(lambda: defaultdict(int))
+    trip_daily = defaultdict(lambda: defaultdict(int))
+    trip_sub = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    trip_payee = defaultdict(lambda: defaultdict(int))
     for r in records:
         if r["type"] not in ("expense", "refund"):
             continue
@@ -424,31 +582,63 @@ def compute_trips(records):
                 continue
             trip = t[3:]
             trip_tot[trip] += amt
+            trip_dates[trip].append(r["date"])
             if r["type"] == "expense":
                 trip_days[trip].add(r["date"])
             if r.get("category"):
                 trip_cats[trip][r["category"][0]] += amt
             trip_payers[trip][r.get("payer", "我")] += amt
+            trip_daily[trip][r["date"]] += amt
+            if len(r.get("category") or []) > 1:
+                trip_sub[trip][r["category"][0]][r["category"][1]] += amt
+            if r.get("payee"):
+                trip_payee[trip][r["payee"]] += amt
     rows = []
     for trip in sorted(trip_tot, key=lambda k: (-trip_tot[k], k)):
         days = len(trip_days[trip])
         total = trip_tot[trip]
         avg = total / days if days else 0
+        ds = sorted(trip_dates[trip])
+        first_date = ds[0] if ds else None
+        last_date = ds[-1] if ds else None
         cats = [
-            {"name": c, "amount": v}
+            {"name": c, "amount": v, "pct": round(v / total * 100, 2) if total else 0}
             for c, v in sorted(trip_cats[trip].items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         payers = [
-            {"name": p, "amount": v}
+            {"name": p, "amount": v, "pct": round(v / total * 100, 2) if total else 0}
             for p, v in sorted(trip_payers[trip].items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        daily = [
+            {"date": d, "amount": trip_daily[trip][d]}
+            for d in sorted(trip_daily[trip])
+        ]
+        sub_cats = []
+        for top, subs in trip_sub[trip].items():
+            top_amt = sum(subs.values())
+            children = [
+                {"name": c, "amount": v, "pct": round(v / top_amt * 100, 2) if top_amt else 0}
+                for c, v in sorted(subs.items(), key=lambda kv: (-kv[1], kv[0]))
+            ]
+            sub_cats.append({"name": top, "amount": top_amt, "children": children})
+        sub_cats.sort(key=lambda it: (-it["amount"], it["name"]))
+        payees = [
+            {"name": p, "amount": v}
+            for p, v in sorted(trip_payee[trip].items(), key=lambda kv: -kv[1])[:8]
+            if v
         ]
         rows.append({
             "trip": trip,
             "days": days,
             "total": total,
             "avg": round(avg, 2),
+            "firstDate": first_date,
+            "lastDate": last_date,
             "categories": cats,
             "payers": payers,
+            "daily": daily,
+            "subCategories": sub_cats,
+            "payees": payees,
         })
     return rows
 
@@ -512,7 +702,7 @@ def _summarize_records(records, title):
     return "\n".join(lines)
 
 
-def run_report(records, meta, q):
+def run_report(records, meta, assets, q):
     today = date.today()
     if not records:
         return "暂无记录。"
@@ -520,6 +710,25 @@ def run_report(records, meta, q):
 
     if q in ("总览", "结余", "收支"):
         return _summarize_records(records, f"总览({len(records)} 条记录)")
+
+    if q in ("资产", "净资产", "身家"):
+        av = compute_assets(records, assets, meta)
+        cash = av["cash"]
+        lines = ["资产总览:"]
+        for a in cash["accounts"]:
+            lines.append(f"  {a['name']} ¥{fmt(a['balance'])}")
+        lines.append(f"现金总额 ¥{fmt(cash['total'])}")
+        if av["nonCash"]:
+            lines.append("非现金资产(成本价):")
+            for a in av["nonCash"]:
+                extra = ""
+                if a.get("acquiredAt"):
+                    extra += f" 购入 {a['acquiredAt']}"
+                if a.get("note"):
+                    extra += f" ({a['note']})"
+                lines.append(f"  [{a['kind']}] {a['name']} ¥{fmt(a['basisCents'])}{extra}")
+        lines.append(f"净资产 ¥{fmt(av['netWorth'])}")
+        return "\n".join(lines)
 
     if q.startswith("本月"):
         m = today.strftime("%Y-%m")
@@ -575,8 +784,23 @@ def run_report(records, meta, q):
         rs = sorted(records, key=lambda r: (r.get("date", ""), r.get("id", "")))[-n:][::-1]
         lines = [f"最近 {n} 笔:"]
         for r in rs:
-            kind = "收" if r["type"] == "income" else ("退" if r["type"] == "refund" else "支")
-            cat = "/".join(r["category"])
+            t = r["type"]
+            if t == "income":
+                kind = "收"
+            elif t == "refund":
+                kind = "退"
+            elif t == "transfer":
+                kind = "转"
+            elif t == "asset":
+                kind = "购"
+            else:
+                kind = "支"
+            if t == "transfer":
+                cat = f"{r['account']}→{r.get('to_account','')}"
+            elif t == "asset":
+                cat = f"购入 {r.get('to_asset','')}"
+            else:
+                cat = "/".join(r["category"])
             payer = r.get("payer", "我")
             payer_tag = f" @{payer}" if payer != "我" else ""
             lines.append(f"  {r['date']} {kind} ¥{fmt(r['amount_cents'])} [{cat}]{payer_tag} {r.get('note','')} {r.get('payee','')}")
@@ -601,9 +825,67 @@ def run_report(records, meta, q):
         return "账户净支出:\n" + "\n".join(f"  {a['name']} ¥{fmt(a['amount'])}" for a in acc)
 
     return (
-        "支持的 --report 查询:总览 / 本月 / 上月 / 今年 / 旅行:<行程名> / 分类:<分类名> / 最近<N> / 账户 / 付款人[:<名字>]\n"
+        "支持的 --report 查询:总览 / 本月 / 上月 / 今年 / 旅行:<行程名> / 分类:<分类名> / 最近<N> / 账户 / 付款人[:<名字>] / 资产\n"
         f"未识别的查询:{q}"
     )
+
+
+def build_web():
+    """构建 web 仪表盘（直接 vite build，绕开 npm prebuild 避免递归），返回 dist 是否真的刷新了。
+
+    只有真正构建成功才返回 True，main() 据此决定要不要部署到 botler-home：
+    把过期产物推上去比不部署更糟。非阻断，跳过原因只告警。
+    """
+    web_dir = os.path.join(ROOT, "web")
+    if not os.path.isdir(web_dir):
+        return False
+    vite = os.path.join(web_dir, "node_modules", ".bin", "vite")
+    if not os.path.isfile(vite):
+        npm = shutil.which("npm")
+        if npm is None:
+            warn("未检测到 npm，且 web/node_modules/.bin/vite 不可用，跳过 web 仪表盘构建。")
+            return False
+        print("=> 首次构建，安装 web 依赖 (npm ci) ...")
+        try:
+            subprocess.run([npm, "ci"], cwd=web_dir, check=True)
+        except subprocess.CalledProcessError as e:
+            warn(f"npm ci 失败（退出码 {e.returncode}），跳过 web 构建。")
+            return False
+    if not os.path.isfile(vite):
+        warn("vite 不可用，跳过 web 构建。")
+        return False
+    print("=> 构建 web 仪表盘 (vite build) ...")
+    try:
+        subprocess.run([vite, "build"], cwd=web_dir, check=True)
+        print("OK: web/dist/index.html 已随最新数据刷新。")
+        # Syncthing 文件夹标记:dist 是构建产物,每次 vite build 会清空重建,
+        # 标记若留在 dist 内会被一并删掉,导致 Syncthing 报 "folder marker missing"
+        # 并暂停同步。构建成功后即时重建标记,使跨机同步在每次构建后自动恢复。
+        marker = os.path.join(web_dir, "dist", ".stfolder")
+        try:
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            with open(marker, "a"):
+                pass
+        except OSError as e:
+            warn(f"无法创建 Syncthing 标记 {marker}:{e}")
+    except subprocess.CalledProcessError as e:
+        warn(f"web 构建失败（退出码 {e.returncode}），跳过。")
+        return False
+    return True
+
+
+def deploy_home(dry_run=False):
+    """尽力而为地把 web/dist/index.html 部署到私有 botler-home 仓库。
+
+    调用 scripts/deploy-home.py（复制 + git push），非阻断。
+    """
+    script = os.path.join(ROOT, "scripts", "deploy-home.py")
+    if not os.path.isfile(script):
+        return
+    cmd = [sys.executable, script]
+    if dry_run:
+        cmd.append("--dry-run")
+    subprocess.run(cmd)
 
 
 def main():
@@ -614,22 +896,30 @@ def main():
     args = parser.parse_args()
 
     meta = load_meta()
+    assets = load_assets()
+    check_assets_meta(assets, meta)
     records = merge_days()
-    validate(records, meta)
+    validate(records, meta, assets)
 
     if args.aggregates_json:
         print(json.dumps(build_aggregates(records), sort_keys=True, ensure_ascii=False, indent=2))
         return
 
     if args.report:
-        print(run_report(records, meta, " ".join(args.report)))
+        print(run_report(records, meta, assets, " ".join(args.report)))
         return
 
-    write_aggregate(records, dry_run=args.dry_run)
+    assets_view = compute_assets(records, assets, meta)
+    write_aggregate(records, assets_view, dry_run=args.dry_run)
     n = len(records)
     verb = "将写入" if args.dry_run else "已写入"
-    print(f"OK: {n} 条记录校验通过(合并自 data/days/),聚合{verb} data/ledger.json。"
-          f"仪表盘需另跑 `make`(web/dist/index.html) 刷新。")
+    print(f"OK: {n} 条记录校验通过(合并自 data/days/),聚合{verb} data/ledger.json。")
+
+    if not args.dry_run:
+        if build_web():
+            deploy_home()
+        else:
+            print("DEPLOY_FAIL: web 产物未刷新（见上面的 WARN），已跳过 botler-home 部署，看板不会更新。")
 
 
 if __name__ == "__main__":

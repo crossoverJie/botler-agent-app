@@ -10,6 +10,7 @@ import { renderDay } from './views/day';
 import { renderYear } from './views/year';
 import { initTrend, updateTrend } from './charts/trend';
 import { closeDrawer, isDrawerOpen } from './components/drawer';
+import { ZONE_COLORS } from './utils/calorie';
 
 const VIEWS: { key: View; label: string }[] = [
   { key: 'day', label: '日' },
@@ -104,9 +105,10 @@ function buildShell(): void {
 
   // legend
   const legend = h('div', { class: 'legend' }, [
-    legendItem('#38bdf8', '偏低'),
-    legendItem('#22c55e', '达标'),
-    legendItem('#ef4444', '超目标'),
+    legendItem(ZONE_COLORS.low, '偏低'),
+    legendItem(ZONE_COLORS.cut, '减脂区'),
+    legendItem(ZONE_COLORS.near, '接近维持'),
+    legendItem(ZONE_COLORS.over, '超标'),
   ]);
 
   // export button

@@ -126,7 +126,7 @@ Agent 没有自己的时钟，**写任何时间戳前先执行 `run` 运行 `scr
 
 `web/` 是只读可视化前端，`data/poop.json` 与 `data/pee.json` 在**构建时**内联进单文件产物 `web/dist/index.html`。`scripts/build.py` 是数据落盘后的统一收口：**读入 -> 规整成规范 schema（修 `records` 折叠、`"null"` 字符串、数字字符串、非法枚举等）-> 幂等写回 -> 刷新 web 产物**。它通过 `DATASETS` 注册表同时处理所有数据集（poop / pee），新增类型只需在注册表加一项。
 
-因此任何写 `data/poop.json` **或** `data/pee.json` 的操作完成后，必须立即执行 `run` 运行 `python3 scripts/build.py`，并在回复中汇报结果（含 WARN 告警，WARN 带 `[poop]` / `[pee]` 前缀以便定位），**不要询问用户**。常用参数：`--dry-run`（只校验不写）、`--no-web`（跳过 web 构建）。build.py 末尾会自动调用 `scripts/deploy.py` 把最新 web 产物推送到公开的 index 展示仓库；若 run 输出中出现 `DEPLOY_OK <链接>`，回复末尾必须原样附上该链接（如「最新页面：<链接>」）。
+因此任何写 `data/poop.json` **或** `data/pee.json` 的操作完成后，必须立即执行 `run` 运行 `python3 scripts/build.py`，并在回复中汇报结果（含 WARN 告警，WARN 带 `[poop]` / `[pee]` 前缀以便定位），**不要询问用户**。常用参数：`--dry-run`（只校验不写）、`--no-web`（跳过 web 构建）。build.py 末尾会自动调用 `scripts/deploy.py` 把最新 web 产物推送到公开的 index 展示仓库、再调用 `scripts/deploy-home.py` 推送到私有 botler-home；若 run 输出中出现 `DEPLOY_OK <链接>`，回复末尾必须原样附上该链接（如「最新页面：<链接>」）。出现 `DEPLOY_SKIP` / `DEPLOY_FAIL` 时**不要附链接、不要报部署成功**：如实告知页面未更新及原因（内容无变化 / web 产物未刷新 / git 失败）。
 
 - **记录后附一句话轻观察（由大模型生成，非固定模板）**：每次成功写入 `data/poop.json` 或 `data/pee.json`、跑完 `build.py` 后，在汇报确认之外，另用**一句话**对本次/今日做轻观察或提醒。**做法**：基于你刚写入的记录 + 今天该数据集的 `records`（`data/poop.json` / `data/pee.json`，本来就读写了），挑最值得说的一点自然地讲一句——尿色偏深→「今天尿有点黄，多喝水」；排便偏干/便秘→「有点干，多吃点纤维」；尿量频/急→「最近尿有点频，留意下」；都正常→一句轻松观察（如「今天都顺，继续保持」）。**约束**：一句话、口语、像朋友随口说、**每次措辞可以不同**、不罗列、不分行。只读今天的记录，不读历史、不跑全量统计，token 可控。
 
@@ -148,6 +148,7 @@ Agent 没有自己的时钟，**写任何时间戳前先执行 `run` 运行 `scr
 python3 scripts/build.py           # 规整数据 + 刷新 web（写数据后必跑）
 python3 scripts/build.py --dry-run # 仅校验/预览，不写文件
 python3 scripts/deploy.py          # 部署 web/dist 到公开 index 展示仓库
+python3 scripts/deploy-home.py     # 部署 web/dist 到私有 botler-home 仓库
 ./scripts/build-web.sh             # 仅重刷 web（不碰数据，手动用）
 cd web && npm run dev              # 开发热更新 http://localhost:5173/
 cd web && npm run typecheck        # 仅类型检查
@@ -196,10 +197,21 @@ web/
 DEPLOY_OK https://crossoverjie.top/index/daily-log/?v=20260820-1610
 ```
 
+- **stdout 上只有 `DEPLOY_OK` 代表页面真的更新了**：`DEPLOY_OK <链接>`（已复制并推送）、`DEPLOY_SKIP <链接>`（内容与远端一致、未推送）、`DEPLOY_FAIL: <原因>`（复制/合并/commit/push 失败）。`build.py` 在 web 构建没刷新 `web/dist/index.html` 时会整体跳过部署并打印 `DEPLOY_FAIL`。
+
 - index 仓库本地路径：`~/Documents/dev/github/index`（DATA_ROOT 之外，public，GitHub Pages）。
 - 结构：`index/index.html`（首页导航，手写）、`index/cook/index.html`（cook 复制）、`index/daily-log/index.html`（本脚本复制）。
 - 默认域名 `https://crossoverjie.top/index`；可通过环境变量 `INDEX_REPO` / `INDEX_URL` 覆盖路径与域名。
-- **回复约定**：run 输出里出现 `DEPLOY_OK <链接>` 时，回复末尾必须原样附上该链接，方便用户直接打开最新页面；不要自己拼链接。
+- **回复约定**：run 输出里出现 `DEPLOY_OK <链接>` 时，回复末尾必须原样附上该链接，方便用户直接打开最新页面；不要自己拼链接。出现 `DEPLOY_SKIP` 或 `DEPLOY_FAIL` 时**不要附链接、不要报部署成功**，如实告诉用户页面没有更新及原因。
+
+## 部署到私有 botler-home（`scripts/deploy-home.py`）
+
+`build.py` 在 `deploy()` 之后还会调用 `scripts/deploy-home.py`（非阻断，失败仅告警），把 `web/dist/index.html` 复制到私有的 botler-home 汇总仓库并 git push，最后打印 `DEPLOY_HOME_OK`（内容无变化时为 `DEPLOY_HOME_SKIP`，失败为 `DEPLOY_FAIL`）。
+
+- botler-home 仓库本地路径：`~/Documents/dev/github/botler-home`（DATA_ROOT 之外，private）。
+- 结构：`botler-home/index.html`（汇总首页导航）、`botler-home/daily-log/index.html`（本脚本复制）。
+- 环境变量 `BOTLER_HOME` 可覆盖仓库路径。
+- 该仓库部署在家庭机器上，通过隧道访问；无需在回复中附上私有链接。
 
 ## 扩展约定
 

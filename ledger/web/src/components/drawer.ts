@@ -1,6 +1,11 @@
 import { h, mount } from '../utils/dom';
 import type { LedgerRecord } from '../types';
 import { money } from '../utils/format';
+import { assets } from '../data';
+
+const TYPE_LABEL: Record<string, string> = {
+  expense: '支出', income: '收入', refund: '退款', transfer: '转账', asset: '资产购入',
+};
 
 let backdrop: HTMLElement | null = null;
 let panel: HTMLElement | null = null;
@@ -41,17 +46,30 @@ function detailRows(d: Record<string, string | number | boolean | string[]>): HT
   );
 }
 
+function assetLabel(id?: string): string {
+  if (!id) return '—';
+  const a = assets?.nonCash.find((x) => x.id === id);
+  return a ? a.name : id;
+}
+
 export function openDrawer(r: LedgerRecord): void {
   ensureDom();
   current = r;
   if (title) title.textContent = `${r.date} · ${r.id}`;
   if (body) {
+    const moveRow =
+      r.type === 'transfer'
+        ? [row('转入账户', r.to_account || '—')]
+        : r.type === 'asset'
+          ? [row('目标资产', assetLabel(r.to_asset))]
+          : [];
     mount(
       body,
-      row('类型', r.type === 'income' ? '收入' : r.type === 'refund' ? '退款' : '支出'),
+      row('类型', TYPE_LABEL[r.type] || r.type),
       row('金额', money(r.amount_cents)),
-      row('账户', r.account),
-      row('分类', (r.category || []).join(' / ')),
+      row(r.type === 'transfer' ? '转出账户' : '账户', r.account),
+      ...moveRow,
+      row('分类', (r.category || []).join(' / ') || '—'),
       row('付款人', r.payer || '我'),
       row('交易对象', r.payee || '—'),
       row('标签', (r.tags || []).join('  ') || '—'),

@@ -251,32 +251,45 @@ def write_dataset(ds, records, dry_run=False):
 
 
 def build_web(dry_run=False, skip=False):
-    """尽力而为地刷新 web 仪表盘（等价于 ./scripts/build-web.sh）。非阻断。"""
+    """刷新 web 仪表盘（等价于 ./scripts/build-web.sh），返回 dist 是否真的刷新了。
+
+    只有真正跑通构建才返回 True；--no-web / 缺 web/ / 缺工具链 / 构建失败一律 False，
+    main() 据此决定要不要部署。非阻断，跳过原因只告警。
+    """
     if skip:
-        return
+        warn("poop", "--no-web：跳过 web 构建，同时跳过部署（web/dist/index.html 保持原样）。")
+        return False
     if not os.path.isdir(WEB_DIR):
         warn("poop", "未找到 web/ 目录，跳过 web 仪表盘构建。")
-        return
+        return False
     npm = shutil.which("npm")
-    if npm is None:
-        warn("poop", "未检测到 npm，跳过 web 构建；可手动 ./scripts/build-web.sh。")
-        return
+    node = shutil.which("node")
+    vite = os.path.join(WEB_DIR, "node_modules", ".bin", "vite")
+    if npm is None and not (node is not None and os.path.isfile(vite)):
+        warn("poop", "未检测到 npm，且 web/node_modules/.bin/vite 不可用，跳过 web 构建；可手动 ./scripts/build-web.sh。")
+        return False
     if dry_run:
         print("[dry-run] 将执行 web 构建 (npm run build)。")
-        return
-    if not os.path.isdir(os.path.join(WEB_DIR, "node_modules")):
+        return False
+    if npm is not None and not os.path.isdir(os.path.join(WEB_DIR, "node_modules")):
         print("=> 首次构建，安装 web 依赖 (npm install) ...")
         try:
             subprocess.run([npm, "install"], cwd=WEB_DIR, check=True)
         except subprocess.CalledProcessError as e:
             warn("poop", f"npm install 失败（退出码 {e.returncode}），跳过 web 构建。")
-            return
+            return False
     print("=> 构建 web 仪表盘 (npm run build) ...")
     try:
-        subprocess.run([npm, "run", "build"], cwd=WEB_DIR, check=True)
-        print("OK: web/dist/index.html 已随最新数据刷新。")
-    except subprocess.CalledProcessError as e:
-        warn("poop", f"web 构建失败（退出码 {e.returncode}），跳过；可手动 ./scripts/build-web.sh 排查。")
+        if npm is not None:
+            subprocess.run([npm, "run", "build"], cwd=WEB_DIR, check=True)
+        else:
+            warn("poop", "未检测到 npm，回退为直接调用 web/node_modules/.bin/vite build。")
+            subprocess.run([node, vite, "build"], cwd=WEB_DIR, check=True)
+    except (subprocess.CalledProcessError, OSError) as e:
+        warn("poop", f"web 构建失败（{e}），跳过；可手动 ./scripts/build-web.sh 排查。")
+        return False
+    print("OK: web/dist/index.html 已随最新数据刷新。")
+    return True
 
 
 def deploy(dry_run=False):
@@ -285,6 +298,20 @@ def deploy(dry_run=False):
     调用 scripts/deploy.py（复制 + git push + 打印 DEPLOY_OK 链接），非阻断。
     """
     script = os.path.join(ROOT, "scripts", "deploy.py")
+    if not os.path.isfile(script):
+        return
+    cmd = [sys.executable, script]
+    if dry_run:
+        cmd.append("--dry-run")
+    subprocess.run(cmd)
+
+
+def deploy_home(dry_run=False):
+    """尽力而为地把 web/dist/index.html 部署到私有 botler-home 仓库。
+
+    调用 scripts/deploy-home.py（复制 + git push），非阻断。
+    """
+    script = os.path.join(ROOT, "scripts", "deploy-home.py")
     if not os.path.isfile(script):
         return
     cmd = [sys.executable, script]
@@ -307,8 +334,13 @@ def main():
         else:
             print(f"OK: {os.path.basename(ds.path)} {'已' if changed else '无需'}改动（{len(records)} 条记录）。")
 
-    build_web(dry_run=args.dry_run, skip=args.no_web)
-    deploy(dry_run=args.dry_run)
+    web_ok = build_web(dry_run=args.dry_run, skip=args.no_web)
+    if args.dry_run or web_ok:
+        deploy(dry_run=args.dry_run)
+        deploy_home(dry_run=args.dry_run)
+    elif not args.no_web:
+        print("DEPLOY_FAIL: web 产物未刷新（见上面的 WARN），已跳过 index / botler-home 部署，"
+              "线上页面不会更新。")
 
     if _warn_count:
         print(f"（共 {_warn_count} 条告警，详见上方 WARN。）")

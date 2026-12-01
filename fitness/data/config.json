@@ -1,0 +1,6 @@
+{
+  "targets": {
+    "weeklyKm": 30,
+    "monthlyKm": 120
+  }
+}

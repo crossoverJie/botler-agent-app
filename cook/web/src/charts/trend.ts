@@ -5,10 +5,11 @@ import {
   TooltipComponent,
   DataZoomComponent,
   MarkLineComponent,
+  MarkAreaComponent,
   LegendComponent,
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import { config, sortedRecords } from '../data';
+import { config, sortedRecords, zone } from '../data';
 import { calColor } from '../utils/macros';
 
 echarts.use([
@@ -17,6 +18,7 @@ echarts.use([
   TooltipComponent,
   DataZoomComponent,
   MarkLineComponent,
+  MarkAreaComponent,
   LegendComponent,
   CanvasRenderer,
 ]);
@@ -82,14 +84,35 @@ export function updateTrend(): void {
         data: cals,
         barMaxWidth: 18,
         itemStyle: {
-          color: (p: { value: number }) => calColor(p.value, tdee),
+          color: (p: { value: number }) => calColor(p.value, zone),
           borderRadius: [2, 2, 0, 0],
+        },
+        markArea: {
+          silent: true,
+          itemStyle: { color: 'rgba(34,197,94,0.18)' },
+          data: [[{ yAxis: Math.round(zone.cutMin) }, { yAxis: Math.round(zone.cutMax) }]],
+          label: { show: false },
         },
         markLine: {
           symbol: 'none',
-          data: [{ yAxis: tdee, name: 'TDEE' }],
-          lineStyle: { color: '#ef4444', type: 'dashed', width: 1.5 },
-          label: { formatter: `TDEE ${tdee}`, color: '#ef4444', position: 'insideEndTop' },
+          data: [
+            {
+              yAxis: tdee,
+              name: '维持线',
+              lineStyle: { color: '#ef4444', type: 'dashed', width: 1.5 },
+              label: { formatter: `维持 ${tdee}`, color: '#ef4444', position: 'insideEndTop' },
+            },
+            {
+              yAxis: Math.round(zone.target),
+              name: '落点',
+              lineStyle: { color: '#22c55e', type: 'dotted', width: 1 },
+              label: {
+                formatter: `落点 ${Math.round(zone.target)}`,
+                color: '#16a34a',
+                position: 'insideStartTop',
+              },
+            },
+          ],
         },
       },
       {

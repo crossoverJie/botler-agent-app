@@ -1,0 +1,41 @@
+{
+  "id": "",
+  "name": "",
+  "group": "",
+  "date": "",
+  "startTime": "08:00",
+  "earlierWaves": [],
+  "cutoffHours": 0,
+  "cutoffTime": "",
+  "pickupDate": "",
+  "pickupWindow": "",
+  "location": "",
+  "gpxSource": "",
+  "gpxNote": "",
+  "stats": {
+    "distanceKm": 0,
+    "gainM": 0,
+    "lossM": 0,
+    "rawGainM": 0,
+    "minEleM": 0,
+    "minEleKm": 0,
+    "maxEleM": 0,
+    "maxEleKm": 0,
+    "startEleM": 0,
+    "endEleM": 0,
+    "eqDistanceKm": 0
+  },
+  "checkpoints": [],
+  "strategies": [],
+  "hazards": [],
+  "splits5k": [],
+  "taperDays": [],
+  "timelines": {
+    "pickupDay": [],
+    "raceDay": [],
+    "waveNotes": []
+  },
+  "checklists": [],
+  "profile": [],
+  "track": []
+}

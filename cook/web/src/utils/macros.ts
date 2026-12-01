@@ -1,4 +1,6 @@
 import type { Config, DayRecord } from '../types';
+import type { CutZone } from './calorie';
+import { ZONE_COLORS, ZONE_LABELS, zoneColor, zoneKey } from './calorie';
 
 export const KCAL = { protein: 4, fat: 9, carb: 4 };
 
@@ -24,19 +26,12 @@ export function proteinPerKg(protein: number, weightKg: number): number {
 }
 
 /**
- * Map a day's calories (as a ratio to TDEE) to a status color.
- *  - ratio < 0.75 : eating too little (excess deficit) -> blue
- *  - 0.75..1.0    : on target (cutting zone)          -> green
- *  - > 1.0        : over target (surplus)             -> red
+ * 热量分区着色（边界来自 config.targets 的缺口百分比）：
+ * 低于 cutMin 偏低(蓝) / cutMin~cutMax 减脂区(绿) /
+ * cutMax~maintenance 接近维持(琥珀) / 超过 maintenance 超标(红)。
  */
-export function ratioColor(ratio: number): string {
-  if (ratio < 0.75) return '#38bdf8';
-  if (ratio <= 1.0) return '#22c55e';
-  return '#ef4444';
-}
-
-export function calColor(calories: number, tdee: number): string {
-  return ratioColor(calories / tdee);
+export function calColor(calories: number, z: CutZone): string {
+  return zoneColor(calories, z);
 }
 
 /** Warning result for a single metric: optional color + optional small-text hint. */
@@ -45,12 +40,10 @@ export interface Warn {
   hint?: string;
 }
 
-/** Calories vs TDEE: too low (ate much less) -> blue, over -> red. */
-export function calorieWarn(calories: number, tdee: number): Warn {
-  const ratio = calories / tdee;
-  if (ratio < 0.75) return { color: '#38bdf8', hint: '偏低' };
-  if (ratio > 1.0) return { color: '#ef4444', hint: '超标' };
-  return { color: '#22c55e' };
+export function calorieWarn(calories: number, z: CutZone): Warn {
+  const key = zoneKey(calories, z);
+  if (key === 'cut') return { color: ZONE_COLORS.cut };
+  return { color: ZONE_COLORS[key], hint: ZONE_LABELS[key] };
 }
 
 /** Deficit % vs allowed max: over the cap -> red. */
