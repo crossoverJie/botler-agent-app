@@ -1,4 +1,4 @@
-import { config } from '../data';
+import { zone } from '../data';
 import { setState, state } from '../state';
 import { h } from '../utils/dom';
 import { calColor } from '../utils/macros';
@@ -8,7 +8,7 @@ export function renderYear(): HTMLElement {
   const year = state.selectedDate.getFullYear();
   const wrap = h('div', { class: 'view year-view' });
   wrap.append(h('div', { class: 'view-title' }, [`${year} 年`]));
-  wrap.append(h('div', { class: 'view-hint' }, ['颜色：蓝=摄入偏低，绿=达标区间，红=超目标 · 点击某月进入月视图']));
+  wrap.append(h('div', { class: 'view-hint' }, [`颜色：蓝=偏低(<${Math.round(zone.cutMin)})，绿=减脂区(${Math.round(zone.cutMin)}-${Math.round(zone.cutMax)})，橙=接近维持，红=超维持线 · 点击某月进入月视图`]));
 
   const grid = h('div', { class: 'year-grid' });
   for (let m = 0; m < 12; m++) {
@@ -26,7 +26,7 @@ export function renderYear(): HTMLElement {
         const cell = h('span', {
           class: `mini-cell${inMonth ? '' : ' out'}`,
           title: rec ? `${dateStr} · ${Math.round(rec.calories)} kcal` : dateStr,
-          style: rec ? `background:${calColor(rec.calories, config.tdee)}` : '',
+          style: rec ? `background:${calColor(rec.calories, zone)}` : '',
         }, []);
         cells.append(cell);
       }

@@ -423,6 +423,37 @@ body {
   margin-top: 10px;
   flex-wrap: wrap;
 }
+.fasting-block {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.fasting-title {
+  font-weight: 700;
+}
+.fasting-detail {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fasting-block.allowed {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #166534;
+}
+.fasting-block.waiting {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+.fasting-block.missing {
+  background: #f8fafc;
+  color: var(--muted);
+}
 .mini-stat {
   display: flex;
   flex-direction: column;
@@ -442,6 +473,199 @@ body {
   margin-top: 1px;
   line-height: 1.2;
 }
+
+/* ---------- Daily calorie budget ---------- */
+.budget {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 16px 12px;
+  background: #fbfcff;
+}
+.budget-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.budget-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+.budget-zone {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.budget-kpi {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  margin: 10px 0 12px;
+  flex-wrap: wrap;
+}
+.bk-label {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.bk-value {
+  font-size: 27px;
+  font-weight: 800;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.bk-value em {
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bk-remain {
+  text-align: right;
+}
+.budget-bar-wrap {
+  position: relative;
+}
+.budget-bar {
+  position: relative;
+  height: 14px;
+  border-radius: 8px;
+  background: #eef2f7;
+  overflow: hidden;
+  cursor: crosshair;
+}
+.bb-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  opacity: 0.3;
+}
+.bb-band.bb-active {
+  opacity: 0.75;
+}
+.bb-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 8px 0 0 8px;
+}
+.bb-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(15, 23, 42, 0.3);
+}
+/* 落点：顶部小三角，表示「建议停在这里」，与贯穿式的分区边界线区分开 */
+.bb-target {
+  position: absolute;
+  top: 0;
+  width: 0;
+  height: 0;
+  margin-left: -5px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 8px solid #15803d;
+  pointer-events: none;
+}
+.bb-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #0f172a;
+}
+.bb-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+.bb-guide.show {
+  opacity: 0.95;
+}
+.budget-tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  transform: translateX(-50%);
+  z-index: 10;
+  min-width: 176px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 6px 22px rgba(16, 24, 40, 0.16);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.1s ease;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.budget-tip.show {
+  opacity: 1;
+  visibility: visible;
+}
+.bt-val {
+  font-size: 15px;
+  font-weight: 800;
+}
+.bt-zone {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+}
+.bt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.bt-sub {
+  color: var(--muted);
+}
+.budget-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 9px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.budget-legend .lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.budget-legend .swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+.budget-legend .swatch-tri {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 8px solid #15803d;
+}
+.budget-hint {
+  margin-top: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+
 .meal-block {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -740,6 +964,28 @@ body {
   }
   .day-date {
     font-size: 18px;
+  }
+  /* Calorie budget */
+  .budget {
+    padding: 12px;
+  }
+  .budget-head {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .budget-kpi {
+    margin: 8px 0 10px;
+  }
+  .bk-value {
+    font-size: 23px;
+  }
+  .budget-legend {
+    gap: 4px 10px;
+    font-size: 10px;
+  }
+  .fasting-block {
+    align-items: flex-start;
+    flex-direction: column;
   }
   /* allow horizontal scroll for the wide food/water tables */
   .meal-block {

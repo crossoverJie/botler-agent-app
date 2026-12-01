@@ -20,7 +20,7 @@ import sys
 import glob
 import shutil
 import subprocess
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DAYS_DIR = os.path.join(ROOT, "data", "days")
@@ -193,10 +193,39 @@ def validate_water(record, idx):
         fail(f"{date}：顶层 water={water} 与 waters 合计 {round(total, 1)} 不一致。")
 
 
+def validate_fasting(record, cfg):
+    """Validate the optional fasting timestamp and configured fasting interval."""
+    fasting_cfg = cfg.get("fasting")
+    if fasting_cfg is None:
+        return
+    if not isinstance(fasting_cfg, dict):
+        fail("config.json 的 fasting 应为对象。")
+    hours = fasting_cfg.get("hours")
+    if not isinstance(hours, (int, float)) or isinstance(hours, bool) or hours <= 0:
+        fail("config.json 的 fasting.hours 应为大于 0 的数字。")
+
+    fasting = record.get("fasting")
+    if fasting is None:
+        return
+    if not isinstance(fasting, dict):
+        fail(f"{record['date']}：fasting 应为对象。")
+    raw = fasting.get("lastCaloricIntakeAt")
+    if not isinstance(raw, str):
+        fail(f"{record['date']}：fasting.lastCaloricIntakeAt 应为带时区的 ISO 时间字符串。")
+    try:
+        intake_at = datetime.fromisoformat(raw)
+    except ValueError:
+        fail(f"{record['date']}：fasting.lastCaloricIntakeAt 不是合法 ISO 时间：{raw}。")
+    if intake_at.tzinfo is None or intake_at.utcoffset() is None:
+        fail(f"{record['date']}：fasting.lastCaloricIntakeAt 必须包含时区偏移：{raw}。")
+    if intake_at.date().isoformat() != record["date"]:
+        fail(f"{record['date']}：fasting.lastCaloricIntakeAt 的日期必须与 day record 一致。")
+
+
 def validate_targets(data, cfg):
     """根据 config.json 中的 targets 给出提醒。"""
-    tdee = cfg.get("tdee", 2400)
-    weight = cfg.get("weightKg", 69)
+    tdee = cfg.get("tdee", 2100)
+    weight = cfg.get("weightKg", 67.6)
     targets = cfg.get("targets", {})
     for d in data:
         date = d["date"]
@@ -243,7 +272,7 @@ def write_file(path, content, dry_run=False):
 
 
 def update_weekly(data, cfg, dry_run=False):
-    tdee = cfg.get("tdee", 2400)
+    tdee = cfg.get("tdee", 2100)
     files = sorted(glob.glob(os.path.join(WEEKLY_DIR, "weekly-*.md")))
     updated = 0
     for path in files:
@@ -298,36 +327,62 @@ def update_weekly(data, cfg, dry_run=False):
     return updated
 
 
-def build_web(dry_run=False, skip=False):
-    """尽力而为地重新构建 web 日历仪表盘（cd web && npm run build）。
+def web_build_cmd():
+    """web 构建命令：优先 `npm run build`，没有 npm 时回退到 `node web/node_modules/.bin/vite build`。
 
-    非阻断：缺少 web/ 或 npm 时仅告警跳过；构建失败也仅告警，不中断
-    核心的 Python 流水线（校验 + 周报）。
+    Alpine 的 nodejs 与 npm 是两个独立包，容器里常常有 node 却没有 npm（`run` 工具只需要 node）。
+    `node_modules/.bin/vite` 就是 `npm run` / `npx` 用的同一个入口，不是 vite 的私有路径。
+    返回 None 表示无从构建。
+    """
+    npm = shutil.which("npm")
+    if npm is not None:
+        return [npm, "run", "build"]
+    vite = os.path.join(WEB_DIR, "node_modules", ".bin", "vite")
+    node = shutil.which("node")
+    if node is not None and os.path.exists(vite):
+        warn("未检测到 npm，回退为直接调用 web/node_modules/.bin/vite build。")
+        return [node, vite, "build"]
+    return None
+
+
+def build_web(dry_run=False, skip=False):
+    """重新构建 web 日历仪表盘，返回「dist 是否确实跟着最新数据刷新了」。
+
+    只有真正跑完并成功才返回 True；`--no-web`、缺 web/、既无 npm 也无本地 vite、构建失败一律 False。
+    main() 用这个返回值决定要不要部署：把过期产物推到线上（内容没变时还会打印 DEPLOY_SKIP），
+    比不部署更糟。
+
+    仍然是非阻断的：跳过的原因只告警，不中断核心的 Python 流水线（校验 + 周报）。
     """
     if skip:
-        return
+        warn("--no-web：跳过 web 构建，同时跳过部署（web/dist/index.html 保持原样）。")
+        return False
     if not os.path.isdir(WEB_DIR):
         warn("未找到 web/ 目录，跳过新版日历仪表盘构建。")
-        return
-    npm = shutil.which("npm")
-    if npm is None:
-        warn("未检测到 npm（Node.js），跳过 web 仪表盘构建；可手动 cd web && npm run build。")
-        return
+        return False
+    cmd = web_build_cmd()
+    if cmd is None:
+        warn("未检测到 npm，且 web/node_modules/.bin/vite 不可用，跳过 web 仪表盘构建；"
+             "可先在 web/ 内安装依赖，或手动 cd web && npm run build。")
+        return False
     if dry_run:
         print("[dry-run] 将执行：cd web && npm run build")
-        return
+        return False
     print("=> 构建 web 日历仪表盘 (cd web && npm run build) ...")
     try:
-        subprocess.run([npm, "run", "build"], cwd=WEB_DIR, check=True)
-        print("OK: web/dist/index.html 已随最新数据刷新。")
-    except subprocess.CalledProcessError as e:
-        warn(f"web 仪表盘构建失败（npm run build 退出码 {e.returncode}），已跳过；可手动 cd web && npm run build 排查。")
+        subprocess.run(cmd, cwd=WEB_DIR, check=True)
+    except (subprocess.CalledProcessError, OSError) as e:
+        warn(f"web 仪表盘构建失败（{e}），已跳过部署；可手动 cd web && npm run build 排查。")
+        return False
+    print("OK: web/dist/index.html 已随最新数据刷新。")
+    return True
 
 
 def deploy(dry_run=False):
     """尽力而为地把 web/dist/index.html 部署到公开的 index 展示仓库。
 
-    调用 scripts/deploy.py（复制 + git push + 打印 DEPLOY_OK 链接），非阻断。
+    调用 scripts/deploy.py（复制 + git push + 打印 DEPLOY_OK / DEPLOY_SKIP / DEPLOY_FAIL），非阻断。
+    只应在 build_web() 返回 True 之后调用——dist 没刷新时部署只会把旧产物推上线。
     """
     script = os.path.join(ROOT, "scripts", "deploy.py")
     if not os.path.isfile(script):
@@ -338,23 +393,86 @@ def deploy(dry_run=False):
     subprocess.run(cmd)
 
 
+def deploy_home(dry_run=False):
+    """尽力而为地把 web/dist/index.html 部署到私有 botler-home 仓库。
+
+    调用 scripts/deploy-home.py（复制 + git push + 打印 DEPLOY_HOME_OK / DEPLOY_HOME_SKIP），非阻断。
+    同样只应在 build_web() 返回 True 之后调用。
+    """
+    script = os.path.join(ROOT, "scripts", "deploy-home.py")
+    if not os.path.isfile(script):
+        return
+    cmd = [sys.executable, script]
+    if dry_run:
+        cmd.append("--dry-run")
+    subprocess.run(cmd)
+
+
+def water_stats(data):
+    """打印工作日（周一~周五）vs 周末的平均饮水量。只读，不写盘。"""
+    weekday, weekend, missing = [], [], []
+    for d in data:
+        w = d.get("water")
+        if w is None:
+            missing.append(d["date"])
+            continue
+        y, m, dd = map(int, d["date"].split("-"))
+        iso = date(y, m, dd).isoweekday()  # 1=Mon ... 7=Sun
+        (weekday if iso <= 5 else weekend).append((d["date"], float(w)))
+
+    def show(label, vals):
+        if not vals:
+            print(f"{label}：无记录")
+            return
+        avg = sum(v for _, v in vals) / len(vals)
+        print(f"{label}：{len(vals)} 天（{vals[0][0]} ~ {vals[-1][0]}）")
+        print(f"  平均 {avg:.0f} ml/天 | 最低 {min(v for _, v in vals):.0f} | 最高 {max(v for _, v in vals):.0f}")
+        low = [f"{dd}={int(v)}" for dd, v in vals if v < 1500]
+        if low:
+            print(f"  低于 1500ml 的天：{', '.join(low)}")
+
+    print("== 工作日（周一~周五） ==")
+    show("工作日", weekday)
+    print()
+    print("== 周末（周六~周日） ==")
+    show("周末", weekend)
+    print()
+    if missing:
+        print(f"⚠️ 以下 {len(missing)} 天无 water 字段，已跳过：{', '.join(missing)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="生成营养可视化与周报表格。")
     parser.add_argument("--dry-run", action="store_true", help="仅校验，不写入文件（也不跑 npm build）。")
     parser.add_argument("--no-web", action="store_true", help="跳过 web 日历仪表盘的构建。")
+    parser.add_argument("--water-stats", action="store_true", help="只打印工作日 vs 周末平均饮水量后退出。")
     args = parser.parse_args()
 
     data, food_db, cfg = load()
+    if args.water_stats:
+        water_stats(data)
+        return
     for i, d in enumerate(data):
         validate_meals(d, food_db, i)
         validate_water(d, i)
+        validate_fasting(d, cfg)
     validate_targets(data, cfg)
 
     write_intake(data, dry_run=args.dry_run)
     n = update_weekly(data, cfg, dry_run=args.dry_run)
-    build_web(dry_run=args.dry_run, skip=args.no_web)
-    deploy(dry_run=args.dry_run)
-    print(f"OK: {len(data)} 条记录；{n} 个周报{'将' if args.dry_run else '已'}同步。")
+    web_ok = build_web(dry_run=args.dry_run, skip=args.no_web)
+    if args.dry_run:
+        # dry-run 不写产物，按原意图打印将执行的动作即可。
+        deploy(dry_run=True)
+        deploy_home(dry_run=True)
+    elif web_ok:
+        deploy()
+        deploy_home()
+    elif not args.no_web:
+        # 不部署过期产物：直接说清楚没更新，别让 agent 拿 DEPLOY_SKIP 当成功去报链接。
+        print("DEPLOY_FAIL: web 产物未刷新（见上面的 WARN），已跳过 index / botler-home 部署，"
+              "线上页面不会更新。")
+    print(f"OK: {len(data)} 条记录 -> {n} 个周报{'将' if args.dry_run else '已'}同步。")
 
 
 if __name__ == "__main__":

@@ -10,10 +10,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
     "parity": "tsx scripts/parity.ts"
   },
   "dependencies": {
-    "echarts": "^5.5.1"
+    "echarts": "^5.5.1",
+    "html-to-image": "^1.11.13"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

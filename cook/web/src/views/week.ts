@@ -1,4 +1,4 @@
-import { config } from '../data';
+import { zone } from '../data';
 import { state } from '../state';
 import { h } from '../utils/dom';
 import { calColor } from '../utils/macros';
@@ -35,7 +35,7 @@ export function renderWeek(): HTMLElement {
       }
       col.append(
         h('div', { class: 'week-total' }, [
-          h('span', { class: 'wt-kcal', style: `color:${calColor(rec.calories, config.tdee)}` }, [
+          h('span', { class: 'wt-kcal', style: `color:${calColor(rec.calories, zone)}` }, [
             `${Math.round(rec.calories)}`,
           ]),
           h('span', { class: 'wt-unit' }, ['kcal']),

@@ -1,4 +1,4 @@
-import { config, records, sortedRecords } from '../data';
+import { config, records, sortedRecords, zone } from '../data';
 import { state } from '../state';
 import type { DayRecord } from '../types';
 import { h, mount } from '../utils/dom';
@@ -56,12 +56,24 @@ export function renderSummary(): void {
   const stats = computeStats(scopeRecords(), config);
   const cards: HTMLElement[] = [
     card('总热量', stats.count ? `${Math.round(stats.totalCalories)}` : '—', 'kcal'),
-    card('日均热量', stats.count ? `${Math.round(stats.avgCalories)}` : '—', `目标 ${config.tdee}`),
+    ...(state.view === 'day'
+      ? []
+      : [
+          card(
+            '日均热量',
+            stats.count ? `${Math.round(stats.avgCalories)}` : '—',
+            `减脂区 ${Math.round(zone.cutMin)}-${Math.round(zone.cutMax)} · 维持 ${config.tdee}`,
+          ),
+        ]),
     card(
       '日均缺口',
       stats.count ? `${stats.avgDeficitPct.toFixed(0)}%` : '—',
-      `上限 ${config.targets.deficitMaxPct}%`,
-      stats.avgDeficitPct > config.targets.deficitMaxPct ? '#ef4444' : undefined,
+      `健康 ${config.targets.deficitMinPct}-${config.targets.deficitMaxPct}%`,
+      stats.count &&
+        (stats.avgDeficitPct > config.targets.deficitMaxPct ||
+          stats.avgDeficitPct < config.targets.deficitMinPct)
+        ? '#ef4444'
+        : undefined,
     ),
     card(
       '蛋白',

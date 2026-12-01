@@ -22,6 +22,10 @@ export interface Water {
   time?: string; // 可选：时段/说明（如「上午」「睡前」）
 }
 
+export interface Fasting {
+  lastCaloricIntakeAt: string; // 带时区的 ISO 8601 时间，记录当天最后一次热量摄入
+}
+
 export interface DayRecord {
   date: string; // YYYY-MM-DD
   calories: number;
@@ -31,6 +35,7 @@ export interface DayRecord {
   fiber: number;
   water?: number; // ml，饮水总量（= waters 各条 amount 之和）
   waters?: Water[]; // 饮水分次明细（可选）
+  fasting?: Fasting;
   note?: string;
   meals: Meals;
 }
@@ -46,6 +51,8 @@ export interface Targets {
   carbMax: number;
   waterMin: number;
   waterMax: number;
+  deficitMinPct: number;
+  deficitTargetPct: number;
   deficitMaxPct: number;
 }
 
@@ -57,9 +64,14 @@ export interface RiceConfig {
   dinnerCooked: number;
 }
 
+export interface FastingConfig {
+  hours: number;
+}
+
 export interface Config {
   tdee: number;
   weightKg: number;
   targets: Targets;
   rice: RiceConfig;
+  fasting: FastingConfig;
 }

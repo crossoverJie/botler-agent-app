@@ -36,6 +36,7 @@ export function computeSummary(records: LedgerRecord[]): Summary {
 export function computeMonthly(records: LedgerRecord[]): MonthlyRow[] {
   const monthly = new Map<string, { income: number; expense: number }>();
   for (const r of records) {
+    if (r.type !== 'expense' && r.type !== 'income' && r.type !== 'refund') continue;
     const m = r.date.slice(0, 7);
     if (!monthly.has(m)) monthly.set(m, { income: 0, expense: 0 });
     const d = monthly.get(m)!;
@@ -158,11 +159,22 @@ export function computePayers(records: LedgerRecord[]): NamedAmount[] {
   return bySign(records, (r) => r.payer ?? '我');
 }
 
+/** Sum of a Map<string, number> (sub-category rollup). */
+function sumSub(m: Map<string, number>): number {
+  let s = 0;
+  for (const v of m.values()) s += v;
+  return s;
+}
+
 export function computeTrips(records: LedgerRecord[]): TripRow[] {
   const tripTot = new Map<string, number>();
   const tripDays = new Map<string, Set<string>>();
+  const tripDates = new Map<string, string[]>();
   const tripCats = new Map<string, Map<string, number>>();
   const tripPayers = new Map<string, Map<string, number>>();
+  const tripDaily = new Map<string, Map<string, number>>();
+  const tripSub = new Map<string, Map<string, Map<string, number>>>();
+  const tripPayee = new Map<string, Map<string, number>>();
   for (const r of records) {
     if (r.type !== 'expense' && r.type !== 'refund') continue;
     const sign = r.type === 'expense' ? 1 : -1;
@@ -171,6 +183,8 @@ export function computeTrips(records: LedgerRecord[]): TripRow[] {
       if (!t.startsWith('旅行:')) continue;
       const trip = t.slice(3);
       tripTot.set(trip, (tripTot.get(trip) ?? 0) + amt);
+      if (!tripDates.has(trip)) tripDates.set(trip, []);
+      tripDates.get(trip)!.push(r.date);
       if (r.type === 'expense') {
         if (!tripDays.has(trip)) tripDays.set(trip, new Set());
         tripDays.get(trip)!.add(r.date);
@@ -184,26 +198,75 @@ export function computeTrips(records: LedgerRecord[]): TripRow[] {
       if (!tripPayers.has(trip)) tripPayers.set(trip, new Map());
       const tp = tripPayers.get(trip)!;
       tp.set(p, (tp.get(p) ?? 0) + amt);
+
+      if (!tripDaily.has(trip)) tripDaily.set(trip, new Map());
+      const td = tripDaily.get(trip)!;
+      td.set(r.date, (td.get(r.date) ?? 0) + amt);
+
+      if (r.category && r.category.length > 1) {
+        const [top, sub] = r.category;
+        if (!tripSub.has(trip)) tripSub.set(trip, new Map());
+        const ts = tripSub.get(trip)!;
+        if (!ts.has(top)) ts.set(top, new Map());
+        const subMap = ts.get(top)!;
+        subMap.set(sub, (subMap.get(sub) ?? 0) + amt);
+      }
+
+      if (r.payee) {
+        if (!tripPayee.has(trip)) tripPayee.set(trip, new Map());
+        const tpe = tripPayee.get(trip)!;
+        tpe.set(r.payee, (tpe.get(r.payee) ?? 0) + amt);
+      }
     }
   }
   const rows: TripRow[] = [...tripTot.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([trip, total]) => {
       const days = tripDays.get(trip)?.size ?? 0;
+      const ds = (tripDates.get(trip) ?? []).sort();
+      const firstDate = ds[0] ?? null;
+      const lastDate = ds[ds.length - 1] ?? null;
       const avg = days ? r2(total / days) : 0;
       const cats = tripCats.get(trip);
       const categories = cats
         ? [...cats.entries()]
-            .map(([name, amount]) => ({ name, amount }))
+            .map(([name, amount]) => ({ name, amount, pct: total ? r2((amount / total) * 100) : 0 }))
             .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name))
         : [];
       const tps = tripPayers.get(trip);
       const payers = tps
         ? [...tps.entries()]
-            .map(([name, amount]) => ({ name, amount }))
+            .map(([name, amount]) => ({ name, amount, pct: total ? r2((amount / total) * 100) : 0 }))
             .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name))
         : [];
-      return { trip, days, total, avg, categories, payers };
+
+      const dm = (tripDaily.get(trip) ?? new Map());
+      const daily = [...dm.entries()]
+        .map(([date, amount]) => ({ date, amount }))
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      const subs = tripSub.get(trip);
+      const subCategories = subs
+        ? [...subs.entries()]
+            .map(([name, subMap]) => {
+              const children = [...subMap.entries()]
+                .map(([cname, camt]) => ({ name: cname, amount: camt, pct: r2((camt / (sumSub(subMap) || 1)) * 100) }))
+                .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
+              return { name, amount: sumSub(subMap), children };
+            })
+            .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name))
+        : [];
+
+      const tpe = tripPayee.get(trip);
+      const payees = tpe
+        ? [...tpe.entries()]
+            .filter(([, v]) => v !== 0)
+            .map(([name, amount]) => ({ name, amount }))
+            .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name))
+            .slice(0, 8)
+        : [];
+
+      return { trip, days, firstDate, lastDate, total, avg, categories, payers, daily, subCategories, payees };
     });
   return rows;
 }

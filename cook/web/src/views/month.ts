@@ -1,4 +1,4 @@
-import { config } from '../data';
+import { zone } from '../data';
 import { state } from '../state';
 import type { DayRecord } from '../types';
 import { h } from '../utils/dom';
@@ -56,7 +56,7 @@ export function renderMonth(): HTMLElement {
         cell.append(h('div', { class: 'kcal' }, [`${Math.round(rec.calories)}`]));
         cell.append(miniBar(rec));
         cell.append(
-          h('span', { class: 'dot', style: `background:${calColor(rec.calories, config.tdee)}` }, []),
+          h('span', { class: 'dot', style: `background:${calColor(rec.calories, zone)}` }, []),
         );
       } else {
         cell.append(h('div', { class: 'kcal empty' }, ['—']));

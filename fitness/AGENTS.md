@@ -2,7 +2,9 @@
 
 > **模版仓库说明**：`skills/*.md` 为空占位文件，`scripts/xunjiapi.py` 的 Key 默认值为空。使用前请先在训记 App 内申请各领域 Open API Key，将 App 返回的 Skill 文档粘贴进对应 `skills/*.md`，并通过环境变量（`XUNJI_TRAIN_KEY` / `XUNJI_BODY_KEY` / `XUNJI_DIET_KEY` / `XUNJI_SEARCH_KEY` / `XUNJI_TPL_KEY`）注入 Key。
 
-> 路由提示（botler-agent）：涉及**训记 App** 的身体 / 训练 / 饮食数据消息归本项目。触发词：体重 / 体脂 / 体测 / 身体数据 / 围度 / 训练 / 练了 / 撸铁 / 卧推 / 深蹲 / 肩 / 背 / 腿 / 有氧 / 跑步记录 / 训练计划 / 官方计划 / 训练模板 / 训记里的饮食记录 / 训记。**优先规则**：用户明确提到「训记」App 内的记录或查询，一律归本项目。不冲突的边界：饮食热量本地统计归 cook 项目、金额记账归 ledger 项目、车辆保养归 car-maintenance 项目、梦境归 dream-journal、旅行归 travel、排便排尿归 daily-log。
+> 路由提示（botler-agent）：涉及**训记 App** 的身体 / 训练 / 饮食数据消息归本项目。触发词：体重 / 体脂 / 体测 / 身体数据 / 围度 / 训练 / 练了 / 撸铁 / 卧推 / 深蹲 / 肩 / 背 / 腿 / 有氧 / 训练计划 / 官方计划 / 训练模板 / 训记里的饮食记录 / 训记。**优先规则**：用户明确提到「训记」App 内的记录或查询，一律归本项目。不冲突的边界：饮食热量本地统计归 cook 项目、金额记账归 ledger 项目、车辆保养归 car-maintenance 项目、梦境归 dream-journal、旅行归 travel、排便排尿归 daily-log。
+>
+> 跑步数据另走**本地 web 仪表盘**（见「跑步数据（本地 web 仪表盘）」章节），数据来源是用户发来的 **Keep 运动轨迹截图**（识别后写入 `data/days/`），**不从训记获取**。触发词：跑步 / 路跑 / 越野跑 / 越野 / 马拉松 / 半马 / 全马 / 参赛 / 比赛 / 报名费 / 赛事 / 里程 / 配速 / 步频 / 爬升。
 
 ## 这是什么项目
 
@@ -12,6 +14,7 @@
 - **训练数据**：某天训练记录的读取与写回（重量 / 次数 / RPE / 打勾 / 有氧日 / 历史颜色），以及官方训练计划（PlatformPlan / UniversalPlan）的读取。
 - **饮食数据**：训记内饮食记录的查询 / 写回、官方食物搜索、自定义食物、饮食模板。
 - **个人模板**：Agent 专属文件夹内训练模板的增量同步与增删改。
+- **跑步数据**：本地 web 仪表盘（`web/`，Vite + TS + ECharts 单文件），数据来自 **Keep 运动轨迹截图**识别后写入 `data/days/`；路跑 / 越野 × 训练 / 参赛，参赛费用从 ledger 同步。
 
 **关键运行约束**：botler-agent 的 Agent 只有 read / write / edit / run 四个文件工具，**没有 curl / bash**；`run` 只能运行本项目 `scripts/` 下**已存在**的 `.py` 脚本（`execFileSync`，无 shell，工作目录锁定在项目根，60s 超时，输出读 stdout）。因此**所有 API 调用一律通过 `scripts/` 下的 Python 脚本完成**，不要尝试用 curl、不要凭空新建脚本再 run。
 
@@ -27,15 +30,27 @@ fitness/
 │   └── personal-template.md  # Agent 个人训练模板
 ├── data/
 │   ├── cache/             # 查询缓存
+│   ├── days/              # 跑步记录单一事实来源（一天一个 YYYY-MM-DD.json，Keep 截图识别后写入）
+│   ├── running.json       # days/ 的聚合产物（build.py 生成，勿手改）
+│   ├── races.json         # 赛事费用注册表（sync-races.py 从 ledger 同步，勿手改）
+│   ├── config.json        # 跑步目标阈值（周/月里程）
 │   └── sync/
 │       └── cook-diet-sync.json  # cook → 训记饮食同步幂等标记（agent 维护）
-└── scripts/             # Python 帮助脚本（仅标准库；botler-agent 用 run 调用）
-    ├── xunjiapi.py        # 共享模块：鉴权 / gzip POST / too-frequent 重试（被各脚本 import）
-    ├── now.py             # 打印当前本地日期时间（Agent 没有时钟）
-    ├── body.py            # 身体数据 query / upsert
-    ├── train.py           # 训练 query / upsert + 官方计划 plan list / get
-    ├── diet.py            # 饮食 query / search / upsert / custom / tpl-list / tpl-apply
-    └── templates.py       # 个人模板 sync / mutate
+├── scripts/             # Python 帮助脚本（仅标准库；botler-agent 用 run 调用）
+│   ├── xunjiapi.py        # 共享模块：鉴权 / gzip POST / too-frequent 重试（被各脚本 import）
+│   ├── now.py             # 打印当前本地日期时间（Agent 没有时钟）
+│   ├── body.py            # 身体数据 query / upsert
+│   ├── train.py           # 训练 query / upsert + 官方计划 plan list / get
+│   ├── diet.py            # 饮食 query / search / upsert / custom / tpl-list / tpl-apply
+│   ├── templates.py       # 个人模板 sync / mutate
+│   ├── build.py           # 跑步聚合 + web 构建 + 部署管道
+│   ├── sync-races.py      # 从 ledger 同步赛事费用 -> data/races.json
+│   ├── deploy.py          # 部署 web/dist 到公开 index 展示站
+│   └── deploy-home.py     # 部署 web/dist 到私有 botler-home
+└── web/                # 跑步数据仪表盘（Vite + TS + ECharts 单文件）
+    ├── src/             # TS 源码（views / components / charts / utils / state）
+    ├── scripts/export.mjs  # 图片自动导出（Playwright，本机 Chrome 优先）
+    └── dist/index.html     # 单文件产物（npm run build 生成）
 ```
 
 ## 鉴权与安全
@@ -100,6 +115,8 @@ python3 scripts/diet.py tpl-apply '<payload json>' --confirm
 
 - 查询日期限制：**过去一年 ~ 未来 3 个月**；用户要求更大范围时先解释并拆分。
 - 官方食物写回前先 `search` 拿 `uniquekey` + `ntr`；`foods` 元素形如 `{date, meal_type, name, amount, unit, uniquekey, ntr:{cal,protein,fat,carb}}`，`meal_type` ∈ `breakfast/lunch/dinner/snack`。
+- **`ntr` 是每 100g 口径**（官方食物与 `custom` 都一样）：服务端按 `ntr.cal × amount / 100` 折算当日热量。填 `ntr` 前必须把整份营养换算成每 100g 数值（每 100g = 整份 ÷ amount × 100），**不要直接填整份量**——否则 `amount ≠ 100g` 的条目会被放大（例：鸡腿肉 262.5g 整份 330.3 kcal，若误把 330.3 填进 `ntr.cal`，服务端会算成 330.3 × 2.625 = 867 kcal）。
+- **dry-run 交叉校验**：`upsert` 先不带 `--confirm` 跑 dry_run，把返回的当日 `totals.totalCal` / `totalProtein` / `totalFat` / `totalCarb` 与来源数据（如 cook 当日 totals）逐项核对；不一致说明 `ntr` 口径或份量有误，先修正再 `--confirm`，不要当成「App 里已有旧记录」。
 - 搜索不到或包装/餐厅/私有食物时，才创建自定义食物（`custom`），`ntr` 与 `units` 是每 100g 营养；创建前向用户展示营养来源与摘要并确认。
 - 套用饮食模板也是写操作，必须先展示摘要并确认。
 
@@ -134,6 +151,96 @@ python3 scripts/templates.py mutate '<payload json>' --confirm        # 确认�
 - `mutate` payload：`{folder_update?:{name,base_version}, upserts:[...], deletes:[...]}`；`upserts[].client_id` 用于幂等，更新/删除用同步所得的 `template_id` + `base_version`。
 - 文件夹名 / 模板名只能含中文、英文字母、数字、普通空格（≤32 字符）；禁止 emoji、标点、符号、换行、不可见字符。
 - 递增规则按训记口径「双重递增」：先加次数，所有工作组达标后再加重量并重置次数；不编造百分比。
+
+## 跑步数据（本地 web 仪表盘）
+
+跑步数据**不走训记**，来源是用户发来的 **Keep 运动轨迹截图**，由 Agent 识别后写入本地 `data/days/YYYY-MM-DD.json`，再跑 `build.py` 生成 web 仪表盘。
+
+### 数据模型（`data/days/YYYY-MM-DD.json`，一天一个文件）
+
+```json
+{
+  "date": "2026-09-06",
+  "runs": [
+    {
+      "id": "R20260906-001",
+      "surface": "road",          // road=路跑 | trail=越野跑
+      "mode": "race",             // training=训练 | race=参赛
+      "name": "北京马拉松",         // mode=race 时必填（比赛名）
+      "distanceKm": 42.195,
+      "durationS": 14400,         // 配速由 distance/duration 派生，不单独存
+      "calories": 2800,           // 可选
+      "avgHr": 155,               // 可选，平均心率
+      "maxHr": 178,               // 可选，最大心率
+      "cadence": 175,             // 可选，步频 spm
+      "elevationGainM": 320,      // 可选，累计爬升（越野重点）
+      "note": "",
+      "race": {                   // mode=race 时可选
+        "bib": "A1234",
+        "resultS": 14359,         // 净成绩（秒）
+        "rank": null
+      }
+    }
+  ]
+}
+```
+
+- **同一天一个文件**，`runs` 数组可含多次跑步；`id` 用 `R<YYYYMMDD>-<seq>`（当日已有最大序号 +1）。
+- `surface` 只能是 `road` / `trail`，`mode` 只能是 `training` / `race`，`build.py` 硬校验。
+- `mode=race` 必须填 `name`；配速不单独存（由 `distanceKm` + `durationS` 派生，避免口径漂移）。
+
+### Keep 截图录入流程
+
+1. 用户发 Keep 运动轨迹截图 → Agent 用 read 工具识别截图里的字段（里程 / 时长 / 配速 / 热量 / 步频 / 平均/最大心率 / 累计爬升 / 路线名）。
+2. 结合上下文判断 `surface`（路跑 or 越野）与 `mode`（训练 or 参赛）：普通跑步=路跑训练，越野路线=越野训练，提到比赛/报名=参赛（`name` 填比赛名）。
+3. read 目标日期文件（不存在则新建），把识别结果追加进 `runs`（同一天多条则 append，**不为同一天新建第二个文件**）。
+4. write 回文件，然后 run `python3 scripts/build.py` 刷新聚合与 web（不得询问用户）。
+
+> 识别不出/不确定的字段（如爬升看不清）标为可选字段省略，不要编造数值；明显读不准时先问用户。
+
+### 构建管道（`build.py`）
+
+```bash
+python3 scripts/build.py           # 合并 days/ → 校验 → 写 running.json → vite build → 部署公开 index + 私有 botler-home
+python3 scripts/build.py --dry-run # 仅校验不写入
+python3 scripts/build.py --no-web  # 跳过 web 构建（仅刷新 running.json）
+```
+
+- `data/days/` 是唯一真相源；`data/running.json` 是聚合产物，勿手改。
+- 任何对 `data/days/` 的写操作后**必须立即** run `build.py`，不要询问用户。
+- 空 `days/` 目录合法（生成空聚合，web 渲染空态），不硬失败。
+
+### 部署到公开 index 展示站（`scripts/deploy.py`）
+
+`build.py` 在 web 构建结束后会自动调用 `scripts/deploy.py`（非阻断，失败仅告警），把 `web/dist/index.html` 复制到公开的 `index` 展示仓库（`~/Documents/dev/github/index/fitness/index.html`）并 git push，最后打印一行：
+
+```
+DEPLOY_OK https://crossoverjie.top/index/fitness/?v=20261129-120000
+```
+
+- **stdout 上恰好出现三者之一，只有 `DEPLOY_OK` 代表页面真的更新了**：`DEPLOY_OK <链接>`（已复制并推送）、`DEPLOY_SKIP <链接>`（内容与远端一致、没推送，线上已是这个版本）、`DEPLOY_FAIL: <原因>`（复制/合并/commit/push 失败，线上**没有**更新）。`build.py` 在 web 构建没刷新 `web/dist/index.html` 时会整体跳过部署并打印 `DEPLOY_FAIL: web 产物未刷新...`。
+- 默认域名 `https://crossoverjie.top/index`；可通过环境变量 `INDEX_REPO` / `INDEX_URL` 覆盖路径与域名。
+- **回复约定**：run 输出里出现 `DEPLOY_OK <链接>` 时，回复末尾必须原样附上该链接，方便用户直接打开最新页面；不要自己拼链接。出现 `DEPLOY_SKIP` 或 `DEPLOY_FAIL` 时**不要附链接、不要报部署成功**：明确告诉用户页面没有更新，并给出 stdout 里的原因。
+
+### 赛事费用同步（`sync-races.py`，从 ledger）
+
+```bash
+python3 scripts/sync-races.py           # 读 ledger 的 赛事: 标签记录 -> data/races.json
+python3 scripts/sync-races.py --dry-run # 只打印
+```
+
+- 参赛费用**钱只进 ledger**：报名费记 `["运动","赛事报名"]` + 标签 `赛事:<比赛名>`；往返交通 / 住宿 / 补给按实际分类记但**统一挂 `赛事:<比赛名>` 标签**（详见 ledger/AGENTS.md）。
+- `sync-races.py` 按 `赛事:` 标签聚合每场比赛的「总花费 + 明细」，退款（`refund`）自动冲减；产物写 `data/races.json`（勿手改）。
+- 费用来源在 ledger 变更后，需 run `sync-races.py` 刷新（web 构建时不会自动同步，避免跨项目读文件脆弱）。
+- `LEDGER_HOME` 环境变量可覆盖 ledger 仓库路径（默认取相对路径 `../ledger`，即与本项目同级的 agent 目录，不写死用户主目录）。
+
+### 目标阈值（`data/config.json`）
+
+```json
+{ "targets": { "weeklyKm": 30, "monthlyKm": 120 } }
+```
+
+web 汇总卡与年视图按 `weeklyKm / 7` 作为日均目标着色；调整目标只改这个文件。
 
 ## 写操作确认流程（强制）
 

@@ -203,6 +203,30 @@ class TestBuildValidation(TestBuildBase):
         with self.assertRaises(SystemExit):
             build.validate_water(record, 0)
 
+    def test_validate_fasting_accepts_offset_timestamp_on_record_date(self):
+        build.validate_fasting(
+            {"date": "2026-09-21", "fasting": {"lastCaloricIntakeAt": "2026-09-21T19:30:00+08:00"}},
+            {"fasting": {"hours": 16}},
+        )
+
+    def test_validate_fasting_rejects_missing_offset(self):
+        with self.assertRaises(SystemExit):
+            build.validate_fasting(
+                {"date": "2026-09-21", "fasting": {"lastCaloricIntakeAt": "2026-09-21T19:30:00"}},
+                {"fasting": {"hours": 16}},
+            )
+
+    def test_validate_fasting_rejects_timestamp_on_other_day(self):
+        with self.assertRaises(SystemExit):
+            build.validate_fasting(
+                {"date": "2026-09-21", "fasting": {"lastCaloricIntakeAt": "2026-09-22T00:30:00+08:00"}},
+                {"fasting": {"hours": 16}},
+            )
+
+    def test_validate_fasting_rejects_non_positive_hours(self):
+        with self.assertRaises(SystemExit):
+            build.validate_fasting({"date": "2026-09-21"}, {"fasting": {"hours": 0}})
+
     def test_load_rejects_missing_fields(self):
         # 记录缺顶层字段（calories 等）时 load() 应失败
         self._write_day("2026-08-03.json", {"date": "2026-08-03"})

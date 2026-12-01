@@ -28,10 +28,18 @@ export function initCategoryDonut(container: HTMLElement, cats: CategoryNode[]):
     series: [
       {
         type: 'pie',
-        radius: ['45%', '70%'],
-        center: ['50%', '44%'],
+        radius: ['40%', '64%'],
+        center: ['50%', '42%'],
         data,
-        label: { show: false },
+        label: {
+          show: true,
+          formatter: (p: { name: string; value: number; percent: number }) =>
+            `${p.name} ${p.percent}%`,
+          color: '#334155',
+          fontSize: 11,
+        },
+        labelLine: { show: true, length: 12, length2: 10 },
+        labelLayout: { hideOverlap: false },
         itemStyle: { borderColor: '#fff', borderWidth: 2 },
       },
     ],

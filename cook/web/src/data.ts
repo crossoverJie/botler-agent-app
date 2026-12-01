@@ -1,8 +1,12 @@
 import intakeRaw from '@data/intake.json';
 import configRaw from '@data/config.json';
 import type { Config, DayRecord } from './types';
+import { cutZone } from './utils/calorie';
 
 export const config = configRaw as unknown as Config;
+
+/** 由 config 推导的减脂摄入区间，各视图共用。 */
+export const zone = cutZone(config);
 
 const intake = intakeRaw as unknown as DayRecord[];
 

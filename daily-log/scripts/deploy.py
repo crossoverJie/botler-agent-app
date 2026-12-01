@@ -162,9 +162,11 @@ def main():
         return 0
 
     if "nothing to commit" in commit.stdout or "nothing to commit" in commit.stderr:
-        # After rebase the copied content already matches HEAD; site is current.
+        # After rebase the copied content already matches HEAD; the site is current, but this
+        # run did not change anything — report DEPLOY_SKIP, never DEPLOY_OK (the agent's reply
+        # rule attaches the link only on DEPLOY_OK, and a stale dist used to fake success here).
         print("DEPLOY_SKIP: 内容无变化，无需推送。")
-        print(f"DEPLOY_OK {url}")
+        print(f"DEPLOY_SKIP {url}")
         return 0
 
     push = git_run(index_dir, ["push"])
